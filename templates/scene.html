@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mythology storybook sample: The Jar (after Hesiod)</title>
+<style>
+  html, body { margin: 0; background: #120c08; height: 100%; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { max-width: 100vw; max-height: 100vh; display: block; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<script>
+// Mythology storybook starter. Original code and original character design. Frame = f(t).
+// Painted backgrounds are generated once from seeded brush strokes into layer canvases.
+// One world, one camera: wide -> medium -> close, with cuts motivated by the action.
+// Story beat (retelling after Hesiod, Works and Days): the lid comes off the jar, troubles
+// escape, the lid goes back, and Hope stays under the lip of the jar.
+(function () {
+  const Q = new URLSearchParams(location.search);
+  const PORTRAIT = Q.get('aspect') === '9:16';
+  const CAPTURE = Q.get('capture') === '1';
+  const W = PORTRAIT ? 1080 : 1920, H = PORTRAIT ? 1920 : 1080;
+  const FPS = 30, DURATION = 15;
+  const stage = document.getElementById('stage'); stage.width = W; stage.height = H;
+  const ctx = stage.getContext('2d');
+
+  // ---------- palette ----------
+  const P = {
+    line: '#3b2416',      // warm dark-brown outline for every drawn figure and prop
+    skin: '#b97a4f', skinShade: '#94593a', hair: '#2a1a12', gold: '#d9a441', goldHi: '#f6d27a',
+    cloth: '#efe3c6', clothShade: '#cdb991', border: '#b5502f',
+    clay: '#b8643a', clayShade: '#8e4526', clayHi: '#d88a5a', glaze: '#2a1a12',
+    trouble: '#3a2540', troubleEdge: '#6b3f5a', ember: '#ff9a4a',
+    hope: '#ffe6a3', cream: '#fff4dc', keyword: '#f2c063',
+  };
+
+  // ---------- helpers ----------
+  function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+  const lerp = (a, b, k) => a + (b - a) * k;
+  const seg = (t, a, b) => clamp((t - a) / (b - a));
+  const ease = k => k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+  const easeOut = k => 1 - Math.pow(1 - k, 3);
+  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  function hexMix(a, b, k) { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); const A = p(a), B = p(b); return `rgb(${A.map((v, i) => Math.round(lerp(v, B[i], k))).join(',')})`; }
+
+  // ---------- world and painted layers ----------
+  const WW = 2600, WH = 2400, HORIZON = 1300, GROUND = 1500, LR = 0.5;   // layers painted at half resolution
+  const layers = {};
+  function paintLayer(name, fn) { const c = mk(WW * LR, WH * LR), x = c.getContext('2d'); x.scale(LR, LR); fn(x, mulberry32(name.length * 977 + 13)); layers[name] = c; }
+  function strokes(x, r, n, area, colors, len, wid, angle, alpha) {   // seeded brush strokes
+    x.lineCap = 'round';
+    for (let i = 0; i < n; i++) {
+      const px = area[0] + r() * area[2], py = area[1] + r() * area[3];
+      const a = angle + (r() - 0.5) * 0.5, l = len * (0.5 + r()), w = wid * (0.5 + r());
+      x.strokeStyle = colors[(r() * colors.length) | 0]; x.globalAlpha = alpha * (0.5 + r() * 0.8); x.lineWidth = w;
+      x.beginPath(); x.moveTo(px, py); x.quadraticCurveTo(px + Math.cos(a) * l * 0.5, py + Math.sin(a) * l * 0.5 + (r() - 0.5) * w, px + Math.cos(a) * l, py + Math.sin(a) * l); x.stroke();
+    }
+    x.globalAlpha = 1;
+  }
+  const SUN = [1760, 1040];
+  paintLayer('sky', (x, r) => {
+    const g = x.createLinearGradient(0, 0, 0, HORIZON);
+    g.addColorStop(0, '#3c3a6b'); g.addColorStop(0.45, '#8b5a7a'); g.addColorStop(0.72, '#d9805f'); g.addColorStop(0.9, '#f2b25c'); g.addColorStop(1, '#fbe3a6');
+    x.fillStyle = g; x.fillRect(0, 0, WW, WH);
+    for (let b = 0; b < 12; b++) { const y = b * HORIZON / 12; strokes(x, r, 160, [0, y, WW, HORIZON / 12], [hexMix('#3c3a6b', '#fbe3a6', b / 12), hexMix('#8b5a7a', '#f2b25c', b / 12), '#f6c98a'], 160, 26, 0, 0.12); }
+    const sg = x.createRadialGradient(SUN[0], SUN[1], 10, SUN[0], SUN[1], 520);
+    sg.addColorStop(0, 'rgba(255,244,214,0.95)'); sg.addColorStop(0.12, 'rgba(255,226,160,0.75)'); sg.addColorStop(0.4, 'rgba(250,190,110,0.25)'); sg.addColorStop(1, 'rgba(250,190,110,0)');
+    x.fillStyle = sg; x.fillRect(0, 0, WW, WH);
+    x.fillStyle = '#fff1c9'; x.beginPath(); x.arc(SUN[0], SUN[1], 66, 0, Math.PI * 2); x.fill();
+  });
+  paintLayer('mountains', (x, r) => {
+    const ridge = (base, amp, f1, f2, col, edge) => {
+      x.fillStyle = col; x.beginPath(); x.moveTo(0, WH);
+      for (let px = 0; px <= WW; px += 20) x.lineTo(px, base - amp * (0.5 + 0.5 * Math.sin(px * f1 + 1.3)) - amp * 0.35 * Math.sin(px * f2));
+      x.lineTo(WW, WH); x.closePath(); x.fill();
+      strokes(x, r, 700, [0, base - amp, WW, amp + 220], [col, edge, hexMix(col, '#f2b25c', 0.3)], 90, 18, -0.15, 0.18);
+    };
+    ridge(1210, 170, 0.0021, 0.0063, '#8a6a8c', '#a98aa6');
+    ridge(1290, 120, 0.0034, 0.009, '#a77a78', '#c79a84');
+  });
+  paintLayer('hill', (x, r) => {
+    // hill rising to the right, olive and ochre, with the temple on top
+    x.fillStyle = '#8c7a45'; x.beginPath(); x.moveTo(900, WH);
+    for (let px = 900; px <= WW; px += 20) { const k = (px - 900) / 1700; x.lineTo(px, 1420 - Math.sin(Math.min(1, k * 1.6) * Math.PI / 2) * 190 + Math.sin(px * 0.02) * 6); }
+    x.lineTo(WW, WH); x.closePath(); x.fill();
+    strokes(x, r, 900, [900, 1220, 1700, 400], ['#8c7a45', '#a8904f', '#6f6236', '#c4a060'], 70, 14, -0.1, 0.25);
+    // temple: stylobate, six columns, entablature, pediment. Backlit, so shaded faces dominate.
+    const tx = 1520, tb = 1236, tw = 430;
+    x.fillStyle = '#b58f5c'; x.fillRect(tx - 20, tb, tw + 40, 16); x.fillRect(tx - 10, tb - 12, tw + 20, 14);
+    for (let i = 0; i < 6; i++) {
+      const cx = tx + 18 + i * (tw - 36) / 5;
+      x.fillStyle = '#c9a06a'; x.fillRect(cx - 14, tb - 175, 28, 165);
+      x.fillStyle = '#9a6f4a'; x.fillRect(cx + 4, tb - 175, 10, 165);
+      x.fillStyle = '#e8cf9a'; x.fillRect(cx - 14, tb - 175, 5, 165);       // sun rim on the left of each column
+      x.fillStyle = '#b58f5c'; x.fillRect(cx - 18, tb - 183, 36, 9);
+    }
+    x.fillStyle = '#b58f5c'; x.fillRect(tx - 10, tb - 215, tw + 20, 34);
+    x.fillStyle = '#9a6f4a'; x.fillRect(tx - 10, tb - 190, tw + 20, 8);
+    x.fillStyle = '#c9a06a'; x.beginPath(); x.moveTo(tx - 16, tb - 215); x.lineTo(tx + tw / 2, tb - 290); x.lineTo(tx + tw + 16, tb - 215); x.closePath(); x.fill();
+    x.fillStyle = '#9a6f4a'; x.beginPath(); x.moveTo(tx + 20, tb - 222); x.lineTo(tx + tw / 2, tb - 276); x.lineTo(tx + tw - 20, tb - 222); x.closePath(); x.fill();
+    strokes(x, r, 260, [tx - 20, tb - 290, tw + 40, 300], ['#e8cf9a', '#b58f5c', '#9a6f4a'], 26, 6, -1.4, 0.18);
+    // cypress trees
+    [[1380, 1300, 1.0], [1440, 1290, 0.8], [2050, 1260, 1.1]].forEach(([cx, by, s]) => {
+      x.fillStyle = '#3f4a2a'; x.beginPath(); x.ellipse(cx, by - 120 * s, 26 * s, 130 * s, 0, 0, Math.PI * 2); x.fill();
+      strokes(x, r, 60, [cx - 26 * s, by - 250 * s, 52 * s, 250 * s], ['#3f4a2a', '#56603a', '#2f3820'], 30, 8, -1.5, 0.35);
+    });
+  });
+  paintLayer('ground', (x, r) => {
+    const g = x.createLinearGradient(0, GROUND - 120, 0, WH);
+    g.addColorStop(0, '#c99a5a'); g.addColorStop(0.3, '#b7824a'); g.addColorStop(1, '#7a5030');
+    x.fillStyle = g; x.beginPath(); x.moveTo(0, GROUND - 90);
+    for (let px = 0; px <= 1500; px += 20) x.lineTo(px, GROUND - 90 + Math.sin(px * 0.01) * 8);
+    x.lineTo(1500, GROUND - 60); x.lineTo(1700, WH); x.lineTo(0, WH); x.closePath(); x.fill();
+    strokes(x, r, 1100, [0, GROUND - 100, 1700, 900], ['#c99a5a', '#d9ad6c', '#a8743f', '#8e6036'], 90, 16, 0.05, 0.22);
+    // paving joints on the terrace
+    x.strokeStyle = 'rgba(90,55,30,0.35)'; x.lineWidth = 3;
+    for (let k = 0; k < 8; k++) { const y = GROUND - 70 + k * k * 9; x.beginPath(); x.moveTo(0, y); x.lineTo(1500 + k * 20, y); x.stroke(); }
+  });
+  // static paper/canvas grain
+  const grain = mk(512, 512); { const gx = grain.getContext('2d'), im = gx.createImageData(512, 512), r = mulberry32(7); for (let i = 0; i < im.data.length; i += 4) { const v = 128 + (r() - 0.5) * 90; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; } gx.putImageData(im, 0, 0); }
+
+  // ---------- camera ----------
+  // Each shot: world centre and visible world width at shot start/end (landscape / portrait).
+  const SHOTS = [
+    { s: 0.0, e: 4.2, c0: [1300, 1190], c1: [1260, 1220], w0: PORTRAIT ? 1250 : 1950, w1: PORTRAIT ? 1150 : 1800 },
+    { s: 4.2, e: 9.0, c0: [1120, 1320], c1: [1120, 1300], w0: PORTRAIT ? 620 : 860, w1: PORTRAIT ? 580 : 800 },
+    { s: 9.0, e: 15.0, c0: [1140, 1270], c1: [1150, 1285], w0: PORTRAIT ? 430 : 560, w1: PORTRAIT ? 380 : 500 },
+  ];
+  function camAt(t) {
+    const sh = SHOTS.find(s => t >= s.s && t < s.e) || SHOTS[2];
+    const k = ease(seg(t, sh.s, sh.e));
+    const cx = lerp(sh.c0[0], sh.c1[0], k), cy = lerp(sh.c0[1], sh.c1[1], k), vw = lerp(sh.w0, sh.w1, k);
+    return { cx, cy, z: W / vw };
+  }
+  function drawLayer(name, cam, p) {
+    // parallax: a layer with factor p < 1 moves less than the camera
+    const ox = (cam.cx - 1300) * (1 - p), oy = (cam.cy - 1200) * (1 - p) * 0.5;
+    ctx.drawImage(layers[name], ox, oy, WW, WH);
+  }
+
+  // ---------- characters and props (vector, outlined, cel-shaded) ----------
+  function shape(fill, stroke, lw, path) { ctx.beginPath(); path(); if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.lineJoin = 'round'; ctx.stroke(); } }
+  function ik(a, b, l1, l2, bend) { const dx = b[0] - a[0], dy = b[1] - a[1]; let d = Math.min(Math.hypot(dx, dy), l1 + l2 - 0.5); const ang = Math.atan2(dy, dx); const c = clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1); const k = ang + bend * Math.acos(c); return [a[0] + Math.cos(k) * l1, a[1] + Math.sin(k) * l1]; }
+  function limb(a, e, h, w1, w2, col, shade) {
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = P.line; ctx.lineWidth = w1 + 7; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(e[0], e[1]); ctx.lineTo(h[0], h[1]); ctx.stroke();
+    ctx.strokeStyle = col; ctx.lineWidth = w1; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(e[0], e[1]); ctx.stroke();
+    ctx.lineWidth = w2; ctx.beginPath(); ctx.moveTo(e[0], e[1]); ctx.lineTo(h[0], h[1]); ctx.stroke();
+    shape(col, P.line, 4, () => ctx.ellipse(h[0], h[1], 13, 11, 0, 0, Math.PI * 2));      // compact rounded hand
+  }
+  // Original character: a young woman in a cream peplos with a terracotta border and a gold hair band.
+  function heroine(o) {
+    const x = o.x, gy = o.y, lean = o.lean || 0, sway = o.sway || 0;
+    const hip = [x, gy - 150], neck = [x + Math.sin(lean) * 105, gy - 150 - Math.cos(lean) * 105];
+    const shF = [neck[0] + 10, neck[1] + 14], shB = [neck[0] - 18, neck[1] + 16];
+    // back arm (behind body)
+    const hB = o.handB || [hip[0] - 22, hip[1] + 20];
+    limb(shB, ik(shB, hB, 70, 65, -1), hB, 22, 18, P.skinShade);
+    // dress: peplos with overfold, hem sways with the wind
+    shape(P.cloth, P.line, 5, () => { ctx.moveTo(shB[0] - 14, shB[1] - 4); ctx.lineTo(shF[0] + 16, shF[1] - 6); ctx.quadraticCurveTo(hip[0] + 40, hip[1], x + 66 + sway, gy - 8); ctx.quadraticCurveTo(x, gy + 6, x - 64 + sway * 0.6, gy - 6); ctx.quadraticCurveTo(hip[0] - 42, hip[1], shB[0] - 14, shB[1] - 4); ctx.closePath(); });
+    shape(P.clothShade, null, 0, () => { ctx.moveTo(shB[0] - 10, shB[1]); ctx.quadraticCurveTo(hip[0] - 36, hip[1], x - 58 + sway * 0.6, gy - 8); ctx.lineTo(x - 22 + sway * 0.5, gy - 4); ctx.quadraticCurveTo(hip[0] - 10, hip[1], shB[0] + 4, shB[1] + 6); ctx.closePath(); });
+    // overfold and terracotta border bands
+    ctx.strokeStyle = P.border; ctx.lineWidth = 9; ctx.lineCap = 'butt';
+    ctx.beginPath(); ctx.moveTo(x - 60 + sway * 0.6, gy - 22); ctx.quadraticCurveTo(x, gy - 10, x + 62 + sway, gy - 24); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(hip[0] - 40, hip[1] - 26); ctx.quadraticCurveTo(hip[0], hip[1] - 12, hip[0] + 40, hip[1] - 28); ctx.stroke();
+    ctx.strokeStyle = P.line; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(hip[0] - 4, hip[1] - 10); ctx.quadraticCurveTo(hip[0] + 6 + sway * 0.3, hip[1] + 60, x + 10 + sway * 0.6, gy - 30); ctx.stroke();
+    // sandals
+    shape(P.line, null, 0, () => { ctx.ellipse(x - 20, gy - 2, 20, 7, 0, 0, Math.PI * 2); ctx.ellipse(x + 28, gy - 2, 20, 7, 0, 0, Math.PI * 2); });
+    // neck and head
+    shape(P.skin, P.line, 4, () => { ctx.rect(neck[0] - 9, neck[1] - 26, 18, 30); });
+    const tilt = o.tilt || 0, hc = [neck[0] + Math.sin(lean + tilt) * 46, neck[1] - Math.cos(lean + tilt) * 46];
+    ctx.save(); ctx.translate(hc[0], hc[1]); ctx.rotate(lean + tilt);
+    shape(P.hair, P.line, 4, () => ctx.ellipse(-34, -18, 26, 24, 0, 0, Math.PI * 2));                  // bun
+    shape(P.skin, P.line, 5, () => ctx.ellipse(0, 0, 40, 46, 0, 0, Math.PI * 2));                       // face
+    shape(P.skinShade, null, 0, () => { ctx.ellipse(-16, 4, 22, 40, 0, 0, Math.PI * 2); });              // shade side, away from the sun
+    shape(P.skin, null, 0, () => ctx.ellipse(6, 2, 32, 42, 0, 0, Math.PI * 2));
+    shape(P.hair, P.line, 3, () => { ctx.moveTo(-40, 0); ctx.quadraticCurveTo(-36, -52, 8, -48); ctx.quadraticCurveTo(38, -44, 40, -14); ctx.quadraticCurveTo(14, -30, -10, -26); ctx.quadraticCurveTo(-26, -18, -40, 0); ctx.closePath(); });
+    ctx.strokeStyle = P.gold; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(-2, -6, 42, -2.6, -0.55); ctx.stroke();
+    // expressive face: e.brow (-1 worried .. 1 raised), e.mouth ('smile','o','flat','soft'), e.eye (0..1 open)
+    const e = o.expr || {}, eo = e.eye === undefined ? 1 : e.eye, look = e.look || 0;
+    [[2, -4], [26, -4]].forEach(([ex, ey], i) => {
+      shape('#fffaf0', P.line, 2.5, () => ctx.ellipse(ex, ey, 8, 10 * eo + 0.5, 0, 0, Math.PI * 2));
+      if (eo > 0.2) { shape(P.hair, null, 0, () => ctx.ellipse(ex + 2 + look * 3, ey + 1, 5, 6 * eo, 0, 0, Math.PI * 2)); shape('#fff', null, 0, () => ctx.arc(ex + 4 + look * 3, ey - 2, 1.8, 0, Math.PI * 2)); }
+      const b = e.brow || 0; ctx.strokeStyle = P.hair; ctx.lineWidth = 4; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(ex - 8, ey - 16 - b * 6 + (i ? b * 3 : -b * 3) * (b < 0 ? -1 : 0)); ctx.lineTo(ex + 8, ey - 16 - b * 6 - (b < 0 ? (i ? -4 : 4) : 0)); ctx.stroke();
+    });
+    shape(null, P.line, 3, () => { ctx.moveTo(30, 8); ctx.quadraticCurveTo(38, 14, 30, 18); });          // nose
+    const m = e.mouth || 'flat';
+    if (m === 'o') shape('#5a2418', P.line, 3, () => ctx.ellipse(20, 28, 6, 8, 0, 0, Math.PI * 2));
+    else { ctx.strokeStyle = P.line; ctx.lineWidth = 3.5; ctx.beginPath(); const c = m === 'smile' ? 9 : m === 'soft' ? 4 : 0; ctx.moveTo(12, 26); ctx.quadraticCurveTo(20, 26 + c, 28, 25); ctx.stroke(); }
+    ctx.restore();
+    // front arm (in front of body) reaching for a world-space hand target
+    const hF = o.handF || [hip[0] + 26, hip[1] + 18];
+    limb(shF, ik(shF, hF, 70, 65, 1), hF, 22, 18, P.skin);
+    // gold shoulder clasp
+    shape(P.gold, P.line, 3, () => ctx.arc(shF[0] - 2, shF[1] - 6, 7, 0, Math.PI * 2));
+    return { neck, head: hc };
+  }
+  // Pithos: tall storage jar with painted bands. Lid state is driven by the hand.
+  const JAR = { x: 1185, base: GROUND, rim: GROUND - 212 };
+  function jarBody() {
+    const x = JAR.x, b = JAR.base, r = JAR.rim;
+    const outline = () => { ctx.moveTo(x - 30, b); ctx.bezierCurveTo(x - 120, b - 60, x - 110, r + 70, x - 46, r + 14); ctx.lineTo(x - 56, r); ctx.lineTo(x + 56, r); ctx.lineTo(x + 46, r + 14); ctx.bezierCurveTo(x + 110, r + 70, x + 120, b - 60, x + 30, b); ctx.closePath(); };
+    shape(P.clay, P.line, 5, outline);
+    ctx.save(); ctx.beginPath(); outline(); ctx.clip();
+    shape(P.clayShade, null, 0, () => ctx.ellipse(x - 70, b - 100, 70, 130, 0, 0, Math.PI * 2));
+    shape(P.clayHi, null, 0, () => ctx.ellipse(x + 62, b - 120, 16, 70, 0.1, 0, Math.PI * 2));
+    // two glaze bands and a meander key between them
+    ctx.fillStyle = P.glaze; ctx.fillRect(x - 130, r + 52, 260, 7); ctx.fillRect(x - 130, r + 92, 260, 7);
+    ctx.strokeStyle = P.glaze; ctx.lineWidth = 4; ctx.beginPath();
+    for (let k = -5; k < 5; k++) { const sx = x + k * 26; ctx.moveTo(sx, r + 88); ctx.lineTo(sx, r + 64); ctx.lineTo(sx + 18, r + 64); ctx.lineTo(sx + 18, r + 80); ctx.lineTo(sx + 8, r + 80); ctx.lineTo(sx + 8, r + 72); }
+    ctx.stroke(); ctx.restore();
+    shape('#2a140c', P.line, 4, () => ctx.ellipse(x, r, 56, 12, 0, 0, Math.PI * 2));                    // dark mouth
+  }
+  function lid(cx, cy, ang) {
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(ang);
+    shape(P.clay, P.line, 4, () => ctx.ellipse(0, 0, 62, 13, 0, 0, Math.PI * 2));
+    shape(P.clayShade, null, 0, () => ctx.ellipse(0, 4, 56, 7, 0, 0, Math.PI));
+    shape(P.clay, P.line, 4, () => { ctx.ellipse(0, -14, 12, 10, 0, 0, Math.PI * 2); });
+    ctx.restore();
+  }
+
+  // troubles: dark curling wisps leaving the jar mouth (deterministic per index)
+  const WISPS = Array.from({ length: 9 }, (_, i) => { const r = mulberry32(300 + i); return { t0: 5.55 + i * 0.22, dx: (r() - 0.35) * 700, h: 520 + r() * 380, f: 1.5 + r() * 2, w: 18 + r() * 16, ph: r() * 6 }; });
+  const fxc = mk(W, H), fx = fxc.getContext('2d');
+  function troubles(t, cam) {
+    // drawn opaque into a separate layer, then composited once, so overlapping caps do not bead
+    fx.setTransform(1, 0, 0, 1, 0, 0); fx.clearRect(0, 0, W, H);
+    fx.setTransform(cam.z, 0, 0, cam.z, W / 2 - cam.cx * cam.z, H / 2 - cam.cy * cam.z);
+    let any = false;
+    for (const w of WISPS) {
+      const k = (t - w.t0) / 2.6; if (k <= 0 || k >= 1.2) continue; any = true;
+      const thin = clamp(1.25 - k);                                   // wisps thin out as they leave
+      fx.lineCap = 'round'; fx.lineJoin = 'round';
+      for (let j = 14; j > 0; j--) {
+        const u0 = clamp(k - j * 0.035), u1 = clamp(k - (j - 1) * 0.035);
+        const p0 = [JAR.x + u0 * w.dx + Math.sin(u0 * w.f * 6 + w.ph) * 40 * u0, JAR.rim - u0 * w.h];
+        const p1 = [JAR.x + u1 * w.dx + Math.sin(u1 * w.f * 6 + w.ph) * 40 * u1, JAR.rim - u1 * w.h];
+        fx.strokeStyle = j < 4 ? P.troubleEdge : P.trouble; fx.lineWidth = (w.w * (1 - j / 15) + 2) * thin;
+        fx.beginPath(); fx.moveTo(p0[0], p0[1]); fx.lineTo(p1[0], p1[1]); fx.stroke();
+      }
+      const u = clamp(k);
+      fx.fillStyle = P.ember; fx.beginPath(); fx.arc(JAR.x + u * w.dx + Math.sin(u * w.f * 6 + w.ph) * 40 * u + 6, JAR.rim - u * w.h - 4, 3.5 * thin + 1, 0, Math.PI * 2); fx.fill();
+    }
+    if (!any) return;
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.88; ctx.drawImage(fxc, 0, 0); ctx.restore();
+  }
+
+  // ---------- performance timeline ----------
+  // knob rest position, lifted position (held near her shoulder), and return
+  const KNOB = [JAR.x, JAR.rim - 26];
+  const LIFT = [1112, JAR.rim - 118];
+  function performance(t) {
+    const reach = ease(seg(t, 4.6, 5.2));        // hand travels to the knob
+    const lift = ease(seg(t, 5.25, 5.9));          // lid comes off with the hand
+    const back = ease(seg(t, 9.3, 10.2));          // lid returned to the rim
+    const release = ease(seg(t, 10.3, 10.8));      // hand leaves the lid, returns to the side
+    const rest = [1088, GROUND - 132];
+    let hand, lidPos, lidAng;
+    if (t < 5.25) { hand = [lerp(rest[0], KNOB[0], reach), lerp(rest[1], KNOB[1], reach)]; lidPos = [JAR.x, JAR.rim - 8]; lidAng = 0; }
+    else if (t < 9.3) { hand = [lerp(KNOB[0], LIFT[0], lift), lerp(KNOB[1], LIFT[1], lift) - Math.sin(lift * Math.PI) * 30]; lidPos = [hand[0], hand[1] + 26]; lidAng = -0.5 * lift; }
+    else if (t < 10.3) { hand = [lerp(LIFT[0], KNOB[0], back), lerp(LIFT[1], KNOB[1], back)]; lidPos = [hand[0], hand[1] + 26]; lidAng = -0.5 * (1 - back); }
+    else { hand = [lerp(KNOB[0], rest[0] + 30, release), lerp(KNOB[1], rest[1] - 10, release)]; lidPos = [JAR.x, JAR.rim - 8]; lidAng = 0; }
+    const recoil = ease(seg(t, 6.0, 6.5)) * (1 - ease(seg(t, 8.4, 9.2)));
+    const lean = 0.06 * reach - 0.16 * recoil + 0.1 * ease(seg(t, 11.0, 12.0));
+    let expr = { brow: 0, mouth: 'flat', eye: 1, look: 0.6 };
+    if (t < 4.6) expr = { brow: 0.2, mouth: 'soft', eye: 1, look: 0.8 };
+    else if (t < 6.0) expr = { brow: 0.4, mouth: 'flat', eye: 1, look: 1 };
+    else if (t < 9.3) expr = { brow: 1, mouth: 'o', eye: 1, look: 0.2 };
+    else if (t < 11.0) expr = { brow: -0.6, mouth: 'flat', eye: 0.8, look: 1 };
+    else expr = { brow: 0.3, mouth: 'smile', eye: 1, look: 1 };
+    if ((t > 3.0 && t < 3.12) || (t > 12.4 && t < 12.52)) expr.eye = 0.08;   // blinks
+    return { hand, lidPos, lidAng, lean, expr };
+  }
+
+  // ---------- captions and source tag ----------
+  const CAPS = [
+    { s: 0.4, e: 4.1, text: "Hesiod's story has a jar, not a box.", key: ['jar,'] },
+    { s: 4.5, e: 8.8, text: 'The lid came off, and troubles flew out.', key: ['troubles'] },
+    { s: 9.3, e: 14.8, text: 'Only Hope stayed, under the lip of the jar.', key: ['Hope'] },
+  ];
+  const SOURCE = 'Retelling after Hesiod, Works and Days';
+  const EVENTS = [
+    { t: 0.0, sfx: 'ambience-warm-wind-cicadas', gain: -26 }, { t: 0.0, sfx: 'music-lyre-motif-in', gain: -20 },
+    { t: 5.2, sfx: 'clay-lid-scrape', gain: -14 }, { t: 5.6, sfx: 'low-whoosh-rising', gain: -16 },
+    { t: 6.0, sfx: 'gasp-soft-foley', gain: -18 }, { t: 10.2, sfx: 'clay-lid-seat-thunk', gain: -12 },
+    { t: 11.0, sfx: 'shimmer-warm-bell', gain: -18 },
+  ];
+  const FONT = PORTRAIT ? 58 : 50;
+  function capLines(c) {
+    ctx.font = `700 ${FONT}px "DejaVu Serif", Georgia, "Times New Roman", serif`;
+    const maxW = PORTRAIT ? 860 : 1500, words = c.text.split(' '), lines = []; let cur = [];
+    for (const w of words) { const tr = [...cur, w].join(' '); if (ctx.measureText(tr).width > maxW && cur.length) { lines.push(cur); cur = [w]; } else cur.push(w); }
+    if (cur.length) lines.push(cur);
+    if (lines.length > 2) console.warn('caption exceeds two lines', c.text);
+    return lines;
+  }
+  function capBase() { return PORTRAIT ? 1600 : 975; }
+  function drawCaption(t) {
+    const c = CAPS.find(c => t >= c.s && t < c.e); if (!c) return;
+    const a = Math.min(easeOut(seg(t, c.s, c.s + 0.3)), 1 - seg(t, c.e - 0.25, c.e));
+    const rise = (1 - easeOut(seg(t, c.s, c.s + 0.35))) * 16;
+    const lines = capLines(c), lh = FONT * 1.25;
+    ctx.globalAlpha = a; ctx.textBaseline = 'alphabetic';
+    lines.forEach((ws, i) => {
+      const y = capBase() - (lines.length - 1 - i) * lh + rise;
+      const full = ws.join(' '); let x = W / 2 - ctx.measureText(full).width / 2;
+      ws.forEach((w, j) => {
+        const piece = j < ws.length - 1 ? w + ' ' : w;
+        ctx.lineWidth = 9; ctx.strokeStyle = 'rgba(42,22,12,0.92)'; ctx.lineJoin = 'round'; ctx.strokeText(w, x, y);
+        ctx.fillStyle = c.key.includes(w) ? P.keyword : P.cream; ctx.fillText(w, x, y);
+        x += ctx.measureText(piece).width;
+      });
+    });
+    ctx.globalAlpha = 1;
+  }
+  function drawSource() {
+    ctx.font = `italic 400 ${PORTRAIT ? 30 : 26}px "DejaVu Serif", Georgia, serif`; ctx.textBaseline = 'top';
+    ctx.fillStyle = 'rgba(255,244,220,0.78)';
+    if (PORTRAIT) ctx.fillText(SOURCE, 80, 150);
+    else { ctx.textAlign = 'right'; ctx.fillText(SOURCE, W - 110, 84); ctx.textAlign = 'left'; }
+  }
+
+  // ---------- frame ----------
+  function renderAt(t) {
+    t = clamp(t, 0, DURATION - 1e-6);
+    const cam = camAt(t);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#120c08'; ctx.fillRect(0, 0, W, H);
+    ctx.setTransform(cam.z, 0, 0, cam.z, W / 2 - cam.cx * cam.z, H / 2 - cam.cy * cam.z);
+    drawLayer('sky', cam, 0.15); drawLayer('mountains', cam, 0.4); drawLayer('hill', cam, 0.75); drawLayer('ground', cam, 1.0);
+    // drifting cloud wisps (sky depth, slow)
+    ctx.globalAlpha = 0.35; ctx.fillStyle = '#fbe3a6';
+    for (let i = 0; i < 4; i++) { const cx = 500 + i * 520 + t * 12, cy = 760 + (i % 2) * 120; ctx.beginPath(); ctx.ellipse(cx, cy, 220, 22, 0, 0, Math.PI * 2); ctx.fill(); }
+    ctx.globalAlpha = 1;
+    const pf = performance(t);
+    // contact shadows anchor figure and jar to the terrace
+    ctx.fillStyle = 'rgba(60,30,15,0.35)'; ctx.beginPath(); ctx.ellipse(1010, GROUND, 90, 14, 0, 0, Math.PI * 2); ctx.ellipse(JAR.x, GROUND, 110, 16, 0, 0, Math.PI * 2); ctx.fill();
+    jarBody();
+    // Hope: warm light that stays under the lip after the lid returns
+    const hope = seg(t, 10.6, 11.6);
+    if (hope > 0) {
+      const pulse = 0.8 + 0.2 * Math.sin((t - 10.6) * Math.PI * 2 / 1.6);
+      const g = ctx.createRadialGradient(JAR.x, JAR.rim + 4, 2, JAR.x, JAR.rim + 4, 120);
+      g.addColorStop(0, `rgba(255,236,170,${0.95 * hope * pulse})`); g.addColorStop(0.3, `rgba(255,200,110,${0.45 * hope * pulse})`); g.addColorStop(1, 'rgba(255,200,110,0)');
+      ctx.fillStyle = g; ctx.fillRect(JAR.x - 140, JAR.rim - 120, 280, 240);
+    }
+    lid(pf.lidPos[0], pf.lidPos[1], pf.lidAng);
+    if (hope > 0) { ctx.strokeStyle = `rgba(255,236,170,${hope})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(JAR.x, JAR.rim + 2, 54, 9, 0, 0.2, Math.PI - 0.2); ctx.stroke(); }
+    heroine({ x: 1010, y: GROUND, lean: pf.lean, tilt: 0.04, sway: Math.sin(t * 1.7) * 6 + (t > 5.6 && t < 8 ? 10 : 0), handF: pf.hand, expr: pf.expr });
+    troubles(t, cam);
+    // screen-space finish: warm light from the sun side, vignette, grain
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const sx = (SUN[0] - cam.cx) * cam.z + W / 2, sy = (SUN[1] - cam.cy) * cam.z + H / 2;
+    const lg = ctx.createRadialGradient(sx, sy, 0, sx, sy, Math.max(W, H) * 1.1);
+    lg.addColorStop(0, 'rgba(255,214,140,0.22)'); lg.addColorStop(1, 'rgba(255,214,140,0)');
+    ctx.globalCompositeOperation = 'screen'; ctx.fillStyle = lg; ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = 0.10; ctx.fillStyle = ctx.createPattern(grain, 'repeat'); ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    const v = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.4, W / 2, H / 2, Math.hypot(W, H) * 0.6);
+    v.addColorStop(0, 'rgba(30,14,6,0)'); v.addColorStop(1, 'rgba(30,14,6,0.55)'); ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+    // cut flash: 2 frames of warm dip at each cut for rhythm (not a whip)
+    for (const c of [4.2, 9.0]) { const k = 1 - Math.abs(t - c) / 0.07; if (k > 0) { ctx.fillStyle = `rgba(40,20,10,${0.5 * k})`; ctx.fillRect(0, 0, W, H); } }
+    drawSource(); drawCaption(t);
+  }
+  function texts(t) {
+    const c = CAPS.find(c => t >= c.s && t < c.e); if (!c) return [];
+    const lines = capLines(c), lh = FONT * 1.25;
+    return lines.map((ws, i) => { const s = ws.join(' '), w = ctx.measureText(s).width; return { text: s, x: W / 2 - w / 2, y: capBase() - (lines.length - 1 - i) * lh - FONT, w, h: FONT * 1.2 }; });
+  }
+  const ready = (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => true);
+  window.__scene = { duration: DURATION, fps: FPS, width: W, height: H, renderAt, ready, events: EVENTS, texts };
+  if (!CAPTURE) { let t0 = null; const loop = ts => { if (t0 === null) t0 = ts; renderAt(((ts - t0) / 1000) % DURATION); requestAnimationFrame(loop); }; ready.then(() => requestAnimationFrame(loop)); }
+  else ready.then(() => renderAt(0));
+})();
+</script>
+</body>
+</html>
