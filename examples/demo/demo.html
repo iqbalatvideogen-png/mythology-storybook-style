@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mythology storybook demo: Arachne (after Ovid, Metamorphoses 6.1-145)</title>
+<style>
+  html, body { margin: 0; background: #120c08; height: 100%; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { max-width: 100vw; max-height: 100vh; display: block; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<script>
+// Demo film (43 s, 16:9). Picture only; captions are burned in from cc.srt.
+// Retelling after Ovid, Metamorphoses 6.1-145 (Arachne). Six beats:
+//  1 hook 0-4.5     a spider on its web in the corner of a loom (the ending, shown first)
+//  2 desire 4.5-11  Arachne weaves; she says not even Minerva taught her; an old woman with a staff comes
+//  3 warning 11-17  the old woman warns her; Arachne scorns; the old woman is Minerva (Arachne blushes, 6.46-49)
+//  4 contest 17-28  two looms: Minerva weaves the contest for Athens (olive, trident) with an olive border,
+//                   Arachne weaves the gods' deceptions (Europa and the bull) with a border of flowers and ivy
+//  5 turn 28-35.5   no flaw; Minerva tears the cloth, raises the boxwood shuttle; Arachne cannot bear it;
+//                   "live, but hang"; Minerva sprinkles the juice of Hecate's herb; Arachne shrinks
+//  6 echo 35.5-43   the spider climbs its thread and weaves; wide on the changed world; source tag
+// Retelling choices (not in Ovid): the staging, faces, colours and loom layout. The noose (6.134-135) is
+// not shown; the narration says "could not bear it".
+(function () {
+  const Q = new URLSearchParams(location.search);
+  const PORTRAIT = Q.get('aspect') === '9:16';
+  const CAPTURE = Q.get('capture') === '1';
+  const W = PORTRAIT ? 1080 : 1920, H = PORTRAIT ? 1920 : 1080;
+  const FPS = 30, DURATION = 43;
+  const stage = document.getElementById('stage'); stage.width = W; stage.height = H;
+  const ctx = stage.getContext('2d');
+
+  // ---------- palette ----------
+  const P = {
+    line: '#3b2416',      // warm dark-brown outline for every drawn figure and prop
+    skin: '#b97a4f', skinShade: '#94593a', hair: '#2a1a12', gold: '#d9a441', goldHi: '#f6d27a',
+    cloth: '#efe3c6', clothShade: '#cdb991', border: '#b5502f',
+    clay: '#b8643a', clayShade: '#8e4526', clayHi: '#d88a5a', glaze: '#2a1a12',
+    trouble: '#3a2540', troubleEdge: '#6b3f5a', ember: '#ff9a4a',
+    hope: '#ffe6a3', cream: '#fff4dc', keyword: '#f2c063',
+  };
+
+  // ---------- helpers ----------
+  function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+  const lerp = (a, b, k) => a + (b - a) * k;
+  const seg = (t, a, b) => clamp((t - a) / (b - a));
+  const ease = k => k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+  const easeOut = k => 1 - Math.pow(1 - k, 3);
+  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  function hexMix(a, b, k) { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); const A = p(a), B = p(b); return `rgb(${A.map((v, i) => Math.round(lerp(v, B[i], k))).join(',')})`; }
+
+  // ---------- world and painted layers ----------
+  const WW = 2600, WH = 2400, HORIZON = 1300, GROUND = 1500, LR = 0.5;   // layers painted at half resolution
+  const layers = {};
+  function paintLayer(name, fn) { const c = mk(WW * LR, WH * LR), x = c.getContext('2d'); x.scale(LR, LR); fn(x, mulberry32(name.length * 977 + 13)); layers[name] = c; }
+  function strokes(x, r, n, area, colors, len, wid, angle, alpha) {   // seeded brush strokes
+    x.lineCap = 'round';
+    for (let i = 0; i < n; i++) {
+      const px = area[0] + r() * area[2], py = area[1] + r() * area[3];
+      const a = angle + (r() - 0.5) * 0.5, l = len * (0.5 + r()), w = wid * (0.5 + r());
+      x.strokeStyle = colors[(r() * colors.length) | 0]; x.globalAlpha = alpha * (0.5 + r() * 0.8); x.lineWidth = w;
+      x.beginPath(); x.moveTo(px, py); x.quadraticCurveTo(px + Math.cos(a) * l * 0.5, py + Math.sin(a) * l * 0.5 + (r() - 0.5) * w, px + Math.cos(a) * l, py + Math.sin(a) * l); x.stroke();
+    }
+    x.globalAlpha = 1;
+  }
+  const SUN = [1760, 1040];
+  paintLayer('sky', (x, r) => {
+    const g = x.createLinearGradient(0, 0, 0, HORIZON);
+    g.addColorStop(0, '#3c3a6b'); g.addColorStop(0.45, '#8b5a7a'); g.addColorStop(0.72, '#d9805f'); g.addColorStop(0.9, '#f2b25c'); g.addColorStop(1, '#fbe3a6');
+    x.fillStyle = g; x.fillRect(0, 0, WW, WH);
+    for (let b = 0; b < 12; b++) { const y = b * HORIZON / 12; strokes(x, r, 160, [0, y, WW, HORIZON / 12], [hexMix('#3c3a6b', '#fbe3a6', b / 12), hexMix('#8b5a7a', '#f2b25c', b / 12), '#f6c98a'], 160, 26, 0, 0.12); }
+    const sg = x.createRadialGradient(SUN[0], SUN[1], 10, SUN[0], SUN[1], 520);
+    sg.addColorStop(0, 'rgba(255,244,214,0.95)'); sg.addColorStop(0.12, 'rgba(255,226,160,0.75)'); sg.addColorStop(0.4, 'rgba(250,190,110,0.25)'); sg.addColorStop(1, 'rgba(250,190,110,0)');
+    x.fillStyle = sg; x.fillRect(0, 0, WW, WH);
+    x.fillStyle = '#fff1c9'; x.beginPath(); x.arc(SUN[0], SUN[1], 66, 0, Math.PI * 2); x.fill();
+  });
+  paintLayer('mountains', (x, r) => {
+    const ridge = (base, amp, f1, f2, col, edge) => {
+      x.fillStyle = col; x.beginPath(); x.moveTo(0, WH);
+      for (let px = 0; px <= WW; px += 20) x.lineTo(px, base - amp * (0.5 + 0.5 * Math.sin(px * f1 + 1.3)) - amp * 0.35 * Math.sin(px * f2));
+      x.lineTo(WW, WH); x.closePath(); x.fill();
+      strokes(x, r, 700, [0, base - amp, WW, amp + 220], [col, edge, hexMix(col, '#f2b25c', 0.3)], 90, 18, -0.15, 0.18);
+    };
+    ridge(1210, 170, 0.0021, 0.0063, '#8a6a8c', '#a98aa6');
+    ridge(1290, 120, 0.0034, 0.009, '#a77a78', '#c79a84');
+  });
+  paintLayer('hill', (x, r) => {
+    // hill rising to the right, olive and ochre, with the temple on top
+    x.fillStyle = '#8c7a45'; x.beginPath(); x.moveTo(900, WH);
+    for (let px = 900; px <= WW; px += 20) { const k = (px - 900) / 1700; x.lineTo(px, 1420 - Math.sin(Math.min(1, k * 1.6) * Math.PI / 2) * 190 + Math.sin(px * 0.02) * 6); }
+    x.lineTo(WW, WH); x.closePath(); x.fill();
+    strokes(x, r, 900, [900, 1220, 1700, 400], ['#8c7a45', '#a8904f', '#6f6236', '#c4a060'], 70, 14, -0.1, 0.25);
+    // temple: stylobate, six columns, entablature, pediment. Backlit, so shaded faces dominate.
+    const tx = 1520, tb = 1236, tw = 430;
+    x.fillStyle = '#b58f5c'; x.fillRect(tx - 20, tb, tw + 40, 16); x.fillRect(tx - 10, tb - 12, tw + 20, 14);
+    for (let i = 0; i < 6; i++) {
+      const cx = tx + 18 + i * (tw - 36) / 5;
+      x.fillStyle = '#c9a06a'; x.fillRect(cx - 14, tb - 175, 28, 165);
+      x.fillStyle = '#9a6f4a'; x.fillRect(cx + 4, tb - 175, 10, 165);
+      x.fillStyle = '#e8cf9a'; x.fillRect(cx - 14, tb - 175, 5, 165);       // sun rim on the left of each column
+      x.fillStyle = '#b58f5c'; x.fillRect(cx - 18, tb - 183, 36, 9);
+    }
+    x.fillStyle = '#b58f5c'; x.fillRect(tx - 10, tb - 215, tw + 20, 34);
+    x.fillStyle = '#9a6f4a'; x.fillRect(tx - 10, tb - 190, tw + 20, 8);
+    x.fillStyle = '#c9a06a'; x.beginPath(); x.moveTo(tx - 16, tb - 215); x.lineTo(tx + tw / 2, tb - 290); x.lineTo(tx + tw + 16, tb - 215); x.closePath(); x.fill();
+    x.fillStyle = '#9a6f4a'; x.beginPath(); x.moveTo(tx + 20, tb - 222); x.lineTo(tx + tw / 2, tb - 276); x.lineTo(tx + tw - 20, tb - 222); x.closePath(); x.fill();
+    strokes(x, r, 260, [tx - 20, tb - 290, tw + 40, 300], ['#e8cf9a', '#b58f5c', '#9a6f4a'], 26, 6, -1.4, 0.18);
+    // cypress trees
+    [[1380, 1300, 1.0], [1440, 1290, 0.8], [2050, 1260, 1.1]].forEach(([cx, by, s]) => {
+      x.fillStyle = '#3f4a2a'; x.beginPath(); x.ellipse(cx, by - 120 * s, 26 * s, 130 * s, 0, 0, Math.PI * 2); x.fill();
+      strokes(x, r, 60, [cx - 26 * s, by - 250 * s, 52 * s, 250 * s], ['#3f4a2a', '#56603a', '#2f3820'], 30, 8, -1.5, 0.35);
+    });
+  });
+  paintLayer('ground', (x, r) => {
+    const g = x.createLinearGradient(0, GROUND - 120, 0, WH);
+    g.addColorStop(0, '#c99a5a'); g.addColorStop(0.3, '#b7824a'); g.addColorStop(1, '#7a5030');
+    x.fillStyle = g; x.beginPath(); x.moveTo(0, GROUND - 90);
+    for (let px = 0; px <= 1500; px += 20) x.lineTo(px, GROUND - 90 + Math.sin(px * 0.01) * 8);
+    x.lineTo(1500, GROUND - 60); x.lineTo(1700, WH); x.lineTo(0, WH); x.closePath(); x.fill();
+    strokes(x, r, 1100, [0, GROUND - 100, 1700, 900], ['#c99a5a', '#d9ad6c', '#a8743f', '#8e6036'], 90, 16, 0.05, 0.22);
+    // paving joints on the terrace
+    x.strokeStyle = 'rgba(90,55,30,0.35)'; x.lineWidth = 3;
+    for (let k = 0; k < 8; k++) { const y = GROUND - 70 + k * k * 9; x.beginPath(); x.moveTo(0, y); x.lineTo(1500 + k * 20, y); x.stroke(); }
+  });
+  // static paper/canvas grain
+  const grain = mk(512, 512); { const gx = grain.getContext('2d'), im = gx.createImageData(512, 512), r = mulberry32(7); for (let i = 0; i < im.data.length; i += 4) { const v = 128 + (r() - 0.5) * 90; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; } gx.putImageData(im, 0, 0); }
+
+
+  // ---------- staging ----------
+  const LOOM_A = { x0: 760, x1: 980, top: 1080, bot: GROUND - 40 };       // Arachne's loom
+  const LOOM_M = { x0: 1180, x1: 1400, top: 1080, bot: GROUND - 40 };      // Minerva's loom (contest only)
+  const ARX = 640, MIN_X = 1520, OLD_X = 1120;
+  const CORNER = [LOOM_A.x0 + 10, LOOM_A.top + 12];                         // web anchor: upper-left inside corner
+
+  // ---------- camera: one world, cuts between sizes ----------
+  const SHOTS = [
+    { s: 0.0, e: 4.5, c0: [842, 1150], c1: [838, 1150], w0: 470, w1: 420 },       // hook close: spider on web
+    { s: 4.5, e: 11.0, c0: [800, 1300], c1: [830, 1300], w0: 980, w1: 900 },      // medium: Arachne at loom, old woman enters
+    { s: 11.0, e: 17.0, c0: [895, 1290], c1: [900, 1285], w0: 960, w1: 900 },     // two-shot: warning, reveal
+    { s: 17.0, e: 24.5, c0: [1060, 1290], c1: [1060, 1290], w0: 1540, w1: 1460 }, // wide: the contest
+    { s: 24.5, e: 28.0, c0: [870, 1250], c1: [870, 1250], w0: 620, w1: 560 },     // close: Arachne's cloth, no flaw
+    { s: 28.0, e: 35.5, c0: [900, 1290], c1: [880, 1290], w0: 1000, w1: 920 },    // medium: the tear and the change
+    { s: 35.5, e: 39.5, c0: [842, 1150], c1: [842, 1150], w0: 520, w1: 460 },     // close: the spider weaves
+    { s: 39.5, e: 43.0, c0: [1000, 1230], c1: [1100, 1210], w0: 1500, w1: 1950 }, // wide echo
+  ];
+  const CUTS = SHOTS.slice(1).map(s => s.s);
+  function camAt(t) {
+    const sh = SHOTS.find(s => t >= s.s && t < s.e) || SHOTS[SHOTS.length - 1];
+    const k = ease(seg(t, sh.s, sh.e));
+    const vw = lerp(sh.w0, sh.w1, k) * (PORTRAIT ? 0.62 : 1);
+    return { cx: lerp(sh.c0[0], sh.c1[0], k), cy: lerp(sh.c0[1], sh.c1[1], k), z: W / vw };
+  }
+  function drawLayer(name, cam, p) {
+    const ox = (cam.cx - 1300) * (1 - p), oy = (cam.cy - 1200) * (1 - p) * 0.5;
+    ctx.drawImage(layers[name], ox, oy, WW, WH);
+  }
+
+  // ---------- characters and props (vector, outlined, cel-shaded) ----------
+  function shape(fill, stroke, lw, path) { ctx.beginPath(); path(); if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.lineJoin = 'round'; ctx.stroke(); } }
+  function ik(a, b, l1, l2, bend) { const dx = b[0] - a[0], dy = b[1] - a[1]; let d = Math.min(Math.hypot(dx, dy), l1 + l2 - 0.5); const ang = Math.atan2(dy, dx); const c = clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1); const k = ang + bend * Math.acos(c); return [a[0] + Math.cos(k) * l1, a[1] + Math.sin(k) * l1]; }
+  function limb(a, e, h, w1, w2, col, shade) {
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = P.line; ctx.lineWidth = w1 + 7; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(e[0], e[1]); ctx.lineTo(h[0], h[1]); ctx.stroke();
+    ctx.strokeStyle = col; ctx.lineWidth = w1; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(e[0], e[1]); ctx.stroke();
+    ctx.lineWidth = w2; ctx.beginPath(); ctx.moveTo(e[0], e[1]); ctx.lineTo(h[0], h[1]); ctx.stroke();
+    shape(col, P.line, 4, () => ctx.ellipse(h[0], h[1], 13, 11, 0, 0, Math.PI * 2));      // compact rounded hand
+  }
+  // Original character: a young woman in a cream peplos with a terracotta border and a gold hair band.
+  function heroine(o) {
+    const x = o.x, gy = o.y, lean = o.lean || 0, sway = o.sway || 0;
+    const hip = [x, gy - 150], neck = [x + Math.sin(lean) * 105, gy - 150 - Math.cos(lean) * 105];
+    const shF = [neck[0] + 10, neck[1] + 14], shB = [neck[0] - 18, neck[1] + 16];
+    // back arm (behind body)
+    const hB = o.handB || [hip[0] - 22, hip[1] + 20];
+    limb(shB, ik(shB, hB, 70, 65, -1), hB, 22, 18, P.skinShade);
+    // dress: peplos with overfold, hem sways with the wind
+    shape(P.cloth, P.line, 5, () => { ctx.moveTo(shB[0] - 14, shB[1] - 4); ctx.lineTo(shF[0] + 16, shF[1] - 6); ctx.quadraticCurveTo(hip[0] + 40, hip[1], x + 66 + sway, gy - 8); ctx.quadraticCurveTo(x, gy + 6, x - 64 + sway * 0.6, gy - 6); ctx.quadraticCurveTo(hip[0] - 42, hip[1], shB[0] - 14, shB[1] - 4); ctx.closePath(); });
+    shape(P.clothShade, null, 0, () => { ctx.moveTo(shB[0] - 10, shB[1]); ctx.quadraticCurveTo(hip[0] - 36, hip[1], x - 58 + sway * 0.6, gy - 8); ctx.lineTo(x - 22 + sway * 0.5, gy - 4); ctx.quadraticCurveTo(hip[0] - 10, hip[1], shB[0] + 4, shB[1] + 6); ctx.closePath(); });
+    // overfold and terracotta border bands
+    ctx.strokeStyle = P.border; ctx.lineWidth = 9; ctx.lineCap = 'butt';
+    ctx.beginPath(); ctx.moveTo(x - 60 + sway * 0.6, gy - 22); ctx.quadraticCurveTo(x, gy - 10, x + 62 + sway, gy - 24); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(hip[0] - 40, hip[1] - 26); ctx.quadraticCurveTo(hip[0], hip[1] - 12, hip[0] + 40, hip[1] - 28); ctx.stroke();
+    ctx.strokeStyle = P.line; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(hip[0] - 4, hip[1] - 10); ctx.quadraticCurveTo(hip[0] + 6 + sway * 0.3, hip[1] + 60, x + 10 + sway * 0.6, gy - 30); ctx.stroke();
+    // sandals
+    shape(P.line, null, 0, () => { ctx.ellipse(x - 20, gy - 2, 20, 7, 0, 0, Math.PI * 2); ctx.ellipse(x + 28, gy - 2, 20, 7, 0, 0, Math.PI * 2); });
+    // neck and head
+    shape(P.skin, P.line, 4, () => { ctx.rect(neck[0] - 9, neck[1] - 26, 18, 30); });
+    const tilt = o.tilt || 0, hc = [neck[0] + Math.sin(lean + tilt) * 46, neck[1] - Math.cos(lean + tilt) * 46];
+    ctx.save(); ctx.translate(hc[0], hc[1]); ctx.rotate(lean + tilt);
+    shape(P.hair, P.line, 4, () => ctx.ellipse(-34, -18, 26, 24, 0, 0, Math.PI * 2));                  // bun
+    shape(P.skin, P.line, 5, () => ctx.ellipse(0, 0, 40, 46, 0, 0, Math.PI * 2));                       // face
+    shape(P.skinShade, null, 0, () => { ctx.ellipse(-16, 4, 22, 40, 0, 0, Math.PI * 2); });              // shade side, away from the sun
+    shape(P.skin, null, 0, () => ctx.ellipse(6, 2, 32, 42, 0, 0, Math.PI * 2));
+    shape(P.hair, P.line, 3, () => { ctx.moveTo(-40, 0); ctx.quadraticCurveTo(-36, -52, 8, -48); ctx.quadraticCurveTo(38, -44, 40, -14); ctx.quadraticCurveTo(14, -30, -10, -26); ctx.quadraticCurveTo(-26, -18, -40, 0); ctx.closePath(); });
+    ctx.strokeStyle = P.gold; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(-2, -6, 42, -2.6, -0.55); ctx.stroke();
+    // expressive face: e.brow (-1 worried .. 1 raised), e.mouth ('smile','o','flat','soft'), e.eye (0..1 open)
+    const e = o.expr || {}, eo = e.eye === undefined ? 1 : e.eye, look = e.look || 0;
+    [[2, -4], [26, -4]].forEach(([ex, ey], i) => {
+      shape('#fffaf0', P.line, 2.5, () => ctx.ellipse(ex, ey, 8, 10 * eo + 0.5, 0, 0, Math.PI * 2));
+      if (eo > 0.2) { shape(P.hair, null, 0, () => ctx.ellipse(ex + 2 + look * 3, ey + 1, 5, 6 * eo, 0, 0, Math.PI * 2)); shape('#fff', null, 0, () => ctx.arc(ex + 4 + look * 3, ey - 2, 1.8, 0, Math.PI * 2)); }
+      const b = e.brow || 0; ctx.strokeStyle = P.hair; ctx.lineWidth = 4; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(ex - 8, ey - 16 - b * 6 + (i ? b * 3 : -b * 3) * (b < 0 ? -1 : 0)); ctx.lineTo(ex + 8, ey - 16 - b * 6 - (b < 0 ? (i ? -4 : 4) : 0)); ctx.stroke();
+    });
+    shape(null, P.line, 3, () => { ctx.moveTo(30, 8); ctx.quadraticCurveTo(38, 14, 30, 18); });          // nose
+    const m = e.mouth || 'flat';
+    if (m === 'o') shape('#5a2418', P.line, 3, () => ctx.ellipse(20, 28, 6, 8, 0, 0, Math.PI * 2));
+    else { ctx.strokeStyle = P.line; ctx.lineWidth = 3.5; ctx.beginPath(); const c = m === 'smile' ? 9 : m === 'soft' ? 4 : 0; ctx.moveTo(12, 26); ctx.quadraticCurveTo(20, 26 + c, 28, 25); ctx.stroke(); }
+    ctx.restore();
+    // front arm (in front of body) reaching for a world-space hand target
+    const hF = o.handF || [hip[0] + 26, hip[1] + 18];
+    limb(shF, ik(shF, hF, 70, 65, 1), hF, 22, 18, P.skin);
+    // gold shoulder clasp
+    shape(P.gold, P.line, 3, () => ctx.arc(shF[0] - 2, shF[1] - 6, 7, 0, Math.PI * 2));
+    return { neck, head: hc };
+  }
+
+  // Recolour a character by swapping palette entries for one draw call.
+  function withPal(over, fn) { const keep = {}; for (const k in over) { keep[k] = P[k]; P[k] = over[k]; } try { return fn(); } finally { Object.assign(P, keep); } }
+  // Mirror a draw around world x (characters are drawn facing right).
+  function mirrored(x, fn) { ctx.save(); ctx.translate(2 * x, 0); ctx.scale(-1, 1); const r = fn(); ctx.restore(); return r; }
+  const ARACHNE = { border: '#6b2d5c', skin: '#b5774c', skinShade: '#93583a' };    // Phocaean purple border (her father dyed wool purple)
+  const MINERVA = { cloth: '#f3ead2', clothShade: '#d3c39a', border: '#2f5f8a', skin: '#d6a27a', skinShade: '#b07e5a', hair: '#4a2a18' };
+
+  function helmet(head, lean, a) {
+    ctx.save(); ctx.translate(head[0], head[1]); ctx.rotate(lean); ctx.globalAlpha = a;
+    shape('#b9862f', P.line, 4, () => { ctx.moveTo(-46, 4); ctx.quadraticCurveTo(-50, -62, 4, -60); ctx.quadraticCurveTo(48, -56, 46, -14); ctx.lineTo(28, -14); ctx.quadraticCurveTo(10, -24, -10, -20); ctx.lineTo(-24, 6); ctx.closePath(); });
+    shape('#e0b04f', null, 0, () => { ctx.ellipse(10, -44, 22, 8, -0.2, 0, Math.PI * 2); });
+    shape('#9e2f2a', P.line, 4, () => { ctx.moveTo(-40, -50); ctx.quadraticCurveTo(-10, -112, 40, -78); ctx.quadraticCurveTo(10, -90, -16, -56); ctx.closePath(); });   // crest
+    ctx.restore();
+  }
+  // Minerva, facing left (mirrored): helmet, spear in the back hand, aegis on the chest.
+  function minerva(x, o, a = 1) {
+    ctx.save(); ctx.globalAlpha = a;
+    const mx = tx => 2 * x - tx;
+    const r = mirrored(x, () => withPal(MINERVA, () => {
+      const handB = [x - 30, GROUND - 180];
+      ctx.strokeStyle = P.line; ctx.lineWidth = 12; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(handB[0] + 20, GROUND - 10); ctx.lineTo(handB[0] - 30, GROUND - 470); ctx.stroke();
+      ctx.strokeStyle = '#8e6036'; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(handB[0] + 20, GROUND - 10); ctx.lineTo(handB[0] - 30, GROUND - 470); ctx.stroke();
+      shape('#c9c2b0', P.line, 3, () => { ctx.moveTo(handB[0] - 30, GROUND - 470); ctx.lineTo(handB[0] - 42, GROUND - 440); ctx.lineTo(handB[0] - 31, GROUND - 500); ctx.lineTo(handB[0] - 20, GROUND - 438); ctx.closePath(); });
+      const res = heroine({ x, y: GROUND, lean: o.lean || 0, tilt: o.tilt || 0, sway: o.sway || 0, handB, handF: o.handF ? [mx(o.handF[0]), o.handF[1]] : undefined, expr: o.expr });
+      shape('#d9a441', P.line, 3, () => { ctx.ellipse(res.neck[0] + 4, res.neck[1] + 34, 30, 20, 0, 0, Math.PI * 2); });   // aegis
+      shape('#7a3b2a', null, 0, () => ctx.arc(res.neck[0] + 4, res.neck[1] + 34, 7, 0, Math.PI * 2));
+      helmet(res.head, (o.lean || 0) + (o.tilt || 0), 1);
+      return res;
+    }));
+    ctx.restore();
+    return { head: [mx(r.head[0]), r.head[1]] };
+  }
+  // The old woman (Minerva in disguise, 6.26-27): grey hair, a staff, a hunched cloak. Faces left.
+  function oldWoman(x, o, a = 1) {
+    ctx.save(); ctx.globalAlpha = a;
+    const bob = o.bob || 0, gy = GROUND;
+    ctx.strokeStyle = P.line; ctx.lineWidth = 11; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x - 70, gy); ctx.lineTo(x - 58, gy - 250); ctx.stroke();
+    ctx.strokeStyle = '#7a5030'; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(x - 70, gy); ctx.lineTo(x - 58, gy - 250); ctx.stroke();
+    shape('#6d5a4a', P.line, 5, () => { ctx.moveTo(x - 40, gy - 4); ctx.quadraticCurveTo(x - 56, gy - 140, x - 30, gy - 210 + bob); ctx.quadraticCurveTo(x + 10, gy - 262 + bob, x + 44, gy - 200 + bob); ctx.quadraticCurveTo(x + 62, gy - 100, x + 56, gy - 4); ctx.closePath(); });
+    shape('#57473a', null, 0, () => { ctx.moveTo(x + 20, gy - 8); ctx.quadraticCurveTo(x + 50, gy - 120, x + 40, gy - 196 + bob); ctx.quadraticCurveTo(x + 60, gy - 100, x + 52, gy - 8); ctx.closePath(); });
+    const hc = [x - 30, gy - 232 + bob];
+    shape('#cfc7b8', P.line, 4, () => ctx.ellipse(hc[0] + 8, hc[1] - 6, 36, 38, 0, 0, Math.PI * 2));      // grey hair
+    shape('#c69a72', P.line, 4, () => ctx.ellipse(hc[0] - 6, hc[1] + 4, 28, 32, 0, 0, Math.PI * 2));     // face, turned left
+    shape(null, P.line, 3, () => { ctx.moveTo(hc[0] - 30, hc[1]); ctx.quadraticCurveTo(hc[0] - 40, hc[1] + 8, hc[0] - 30, hc[1] + 12); });
+    shape('#2a1a12', null, 0, () => ctx.ellipse(hc[0] - 18, hc[1] - 4, 3.5, 4, 0, 0, Math.PI * 2));
+    ctx.strokeStyle = P.line; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(hc[0] - 24, hc[1] + 18 + (o.talk ? 4 : 0)); ctx.lineTo(hc[0] - 12, hc[1] + 18); ctx.stroke();
+    const hand = [x - 58, gy - 160 + bob];                                  // hand on the staff
+    limb([x - 10, gy - 190 + bob], ik([x - 10, gy - 190 + bob], hand, 50, 48, -1), hand, 18, 15, '#6d5a4a');
+    ctx.restore();
+  }
+
+  // ---------- loom and cloth ----------
+  function loomFrame(L) {
+    shape('#7a5030', P.line, 4, () => { ctx.rect(L.x0 - 14, L.top - 10, 16, L.bot - L.top + 50); ctx.rect(L.x1 - 2, L.top - 10, 16, L.bot - L.top + 50); });
+    shape('#8e6036', P.line, 4, () => ctx.rect(L.x0 - 24, L.top - 18, L.x1 - L.x0 + 48, 18));
+    shape('#6b4426', P.line, 3, () => ctx.rect(L.x0 - 6, L.bot - 70, L.x1 - L.x0 + 12, 10));      // shed bar
+  }
+  function warp(L, fromY) {
+    ctx.strokeStyle = 'rgba(240,226,190,0.85)'; ctx.lineWidth = 2;
+    for (let x = L.x0 + 6; x < L.x1; x += 9) { ctx.beginPath(); ctx.moveTo(x, fromY); ctx.lineTo(x, L.bot); ctx.stroke(); }
+    for (let x = L.x0 + 10; x < L.x1; x += 27) shape('#9a6f4a', P.line, 2, () => ctx.ellipse(x, L.bot + 14, 9, 13, 0, 0, Math.PI * 2));   // loom weights
+  }
+  // woven cloth grows from the top beam down (warp-weighted loom). kind: 'plain' | 'europa' | 'olive'
+  function cloth(L, k, kind, t) {
+    const h = (L.bot - 76 - L.top) * clamp(k), y0 = L.top;
+    warp(L, y0 + h);
+    if (h <= 0) return;
+    const w = L.x1 - L.x0;
+    ctx.save(); ctx.beginPath(); ctx.rect(L.x0, y0, w, h); ctx.clip();
+    const H2 = L.bot - 76 - L.top;
+    if (kind === 'plain') { ctx.fillStyle = '#d8c7a0'; ctx.fillRect(L.x0, y0, w, H2); ctx.fillStyle = '#6b2d5c'; ctx.fillRect(L.x0, y0 + 30, w, 10); ctx.fillRect(L.x0, y0 + 52, w, 4); }
+    else if (kind === 'europa') europaPicture(L.x0, y0, w, H2, t);
+    else olivePicture(L.x0, y0, w, H2);
+    ctx.strokeStyle = 'rgba(60,30,15,0.16)'; ctx.lineWidth = 1.5;                       // weft texture
+    for (let y = y0 + 3; y < y0 + h; y += 5) { ctx.beginPath(); ctx.moveTo(L.x0, y); ctx.lineTo(L.x1, y); ctx.stroke(); }
+    ctx.restore();
+    ctx.strokeStyle = '#f2e2b8'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(L.x0, y0 + h); ctx.lineTo(L.x1, y0 + h); ctx.stroke();   // fell line
+    return y0 + h;
+  }
+  function border(x, y, w, h, leaf, flower) {
+    ctx.strokeStyle = leaf; ctx.lineWidth = 9; ctx.strokeRect(x + 8, y + 8, w - 16, h - 16);
+    for (let i = 0; i < 26; i++) {
+      const p = i / 26, per = 2 * (w + h - 32), d = p * per;
+      let px, py; if (d < w - 16) { px = x + 8 + d; py = y + 8; } else if (d < w - 16 + h - 16) { px = x + w - 8; py = y + 8 + d - (w - 16); } else if (d < 2 * (w - 16) + h - 16) { px = x + w - 8 - (d - (w - 16) - (h - 16)); py = y + h - 8; } else { px = x + 8; py = y + h - 8 - (d - 2 * (w - 16) - (h - 16)); }
+      shape(i % 2 && flower ? flower : leaf, null, 0, () => ctx.ellipse(px, py, flower && i % 2 ? 6 : 8, flower && i % 2 ? 6 : 4, i, 0, Math.PI * 2));
+    }
+  }
+  // Arachne's cloth (6.103-107, 6.127-128): Europa carried off by the bull over the sea; flowers and ivy border.
+  function europaPicture(x, y, w, h) {
+    ctx.fillStyle = '#e9d9b0'; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = '#2f6f8f'; ctx.fillRect(x, y + h * 0.55, w, h * 0.45);
+    ctx.strokeStyle = '#9cc8d8'; ctx.lineWidth = 3;
+    for (let r = 0; r < 4; r++) { ctx.beginPath(); for (let k = 0; k <= 10; k++) { const px = x + k * w / 10, py = y + h * (0.62 + r * 0.09) + Math.sin(k * 1.6 + r) * 5; k ? ctx.lineTo(px, py) : ctx.moveTo(px, py); } ctx.stroke(); }
+    const bx = x + w * 0.5, by = y + h * 0.56;                                // white bull swimming
+    shape('#f6f0e2', P.line, 3, () => { ctx.ellipse(bx, by, 52, 22, -0.08, 0, Math.PI * 2); });
+    shape('#f6f0e2', P.line, 3, () => { ctx.ellipse(bx + 52, by - 16, 18, 13, -0.3, 0, Math.PI * 2); });
+    ctx.strokeStyle = '#d9a441'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(bx + 56, by - 28); ctx.quadraticCurveTo(bx + 64, by - 44, bx + 74, by - 40); ctx.moveTo(bx + 46, by - 28); ctx.quadraticCurveTo(bx + 44, by - 46, bx + 36, by - 44); ctx.stroke();
+    shape('#f6f0e2', P.line, 3, () => { ctx.moveTo(bx + 30, by + 12); ctx.quadraticCurveTo(bx + 52, by + 20, bx + 62, by + 8); ctx.lineTo(bx + 56, by + 2); ctx.quadraticCurveTo(bx + 46, by + 10, bx + 30, by + 4); ctx.closePath(); });   // a foreleg paddling
+    shape('#2a1a12', null, 0, () => ctx.arc(bx + 58, by - 19, 2.6, 0, Math.PI * 2));                // the bull's eye
+    // Europa sits side-saddle on its back, one hand on a horn, her veil streaming back (6.103-107)
+    ctx.strokeStyle = '#b5502f'; ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(bx - 6, by - 66); ctx.quadraticCurveTo(bx - 50, by - 92, bx - 84, by - 70); ctx.stroke();
+    shape('#efe3c6', P.line, 3, () => { ctx.moveTo(bx - 4, by - 58); ctx.lineTo(bx - 30, by - 8); ctx.quadraticCurveTo(bx + 2, by - 2, bx + 22, by - 12); ctx.lineTo(bx + 8, by - 58); ctx.closePath(); });
+    ctx.strokeStyle = '#b5502f'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(bx - 28, by - 12); ctx.quadraticCurveTo(bx, by - 6, bx + 20, by - 14); ctx.stroke();
+    ctx.strokeStyle = P.line; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(bx + 6, by - 50); ctx.quadraticCurveTo(bx + 28, by - 46, bx + 44, by - 32); ctx.stroke();
+    ctx.strokeStyle = '#c98c62'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(bx + 6, by - 50); ctx.quadraticCurveTo(bx + 28, by - 46, bx + 44, by - 32); ctx.stroke();
+    shape('#c98c62', P.line, 3, () => ctx.arc(bx + 1, by - 70, 12, 0, Math.PI * 2));
+    shape('#2a1a12', null, 0, () => ctx.ellipse(bx - 5, by - 76, 10, 7, 0, 0, Math.PI * 2));
+    shape('#c9a06a', null, 0, () => { ctx.moveTo(x, y + h * 0.55); ctx.quadraticCurveTo(x + w * 0.15, y + h * 0.4, x + w * 0.28, y + h * 0.55); ctx.closePath(); });   // the shore left behind
+    border(x, y, w, h, '#4f6b2a', '#c8553d');
+  }
+  // Minerva's cloth (6.70-82, 6.101-102): Neptune's trident and the sea-spring, her spear and the olive; olive border.
+  function olivePicture(x, y, w, h) {
+    ctx.fillStyle = '#efe3c6'; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = '#b99a68'; ctx.fillRect(x, y + h * 0.72, w, h * 0.28);       // the rock of the citadel
+    const ox = x + w * 0.5, oy = y + h * 0.72;
+    ctx.strokeStyle = '#6b4426'; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(ox, oy); ctx.quadraticCurveTo(ox - 6, oy - 50, ox + 4, oy - 80); ctx.stroke();
+    for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2; shape('#6f7a3a', P.line, 2, () => ctx.ellipse(ox + Math.cos(a) * 32, oy - 104 + Math.sin(a) * 22, 18, 10, a, 0, Math.PI * 2)); }
+    for (let i = 0; i < 5; i++) shape('#2a2a3a', null, 0, () => ctx.arc(ox - 24 + i * 12, oy - 96 + (i % 2) * 12, 3.5, 0, Math.PI * 2));   // olives
+    ctx.strokeStyle = '#2f5f8a'; ctx.lineWidth = 5; ctx.beginPath(); const tx = x + w * 0.2; ctx.moveTo(tx, oy + 6); ctx.lineTo(tx, oy - 110); ctx.moveTo(tx - 14, oy - 96); ctx.lineTo(tx - 14, oy - 118); ctx.moveTo(tx + 14, oy - 96); ctx.lineTo(tx + 14, oy - 118); ctx.moveTo(tx - 14, oy - 96); ctx.lineTo(tx + 14, oy - 96); ctx.stroke();
+    ctx.strokeStyle = '#7fb8d4'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(tx + 4, oy); ctx.quadraticCurveTo(tx + 20, oy - 26, tx + 30, oy - 6); ctx.stroke();   // salt spring from the rock
+    ctx.strokeStyle = '#6b4426'; ctx.lineWidth = 5; ctx.beginPath(); const sx = x + w * 0.8; ctx.moveTo(sx, oy + 6); ctx.lineTo(sx, oy - 124); ctx.stroke();
+    shape('#c9c2b0', P.line, 2, () => { ctx.moveTo(sx, oy - 140); ctx.lineTo(sx - 7, oy - 120); ctx.lineTo(sx + 7, oy - 120); ctx.closePath(); });
+    border(x, y, w, h, '#6f7a3a', null);
+  }
+  // the cloth torn into strips that fall (6.130-131)
+  function tornCloth(L, k) {
+    const w = L.x1 - L.x0, H2 = L.bot - 76 - L.top, n = 4;
+    warp(L, L.top);
+    for (let i = 0; i < n; i++) {
+      const r = mulberry32(900 + i), sx = L.x0 + i * w / n;
+      const fall = k * k * (150 + r() * 60), rot = (r() - 0.5) * 1.4 * k, dx = (r() - 0.5) * 120 * k;
+      ctx.save(); ctx.translate(sx + w / n / 2 + dx, L.top + H2 / 2 + fall); ctx.rotate(rot); ctx.globalAlpha = 1 - clamp((k - 0.75) / 0.25);
+      ctx.beginPath(); ctx.rect(-w / n / 2, -H2 / 2, w / n, H2); ctx.clip();
+      europaPicture(-w / n / 2 - i * w / n, -H2 / 2, w, H2);
+      ctx.restore();
+    }
+  }
+
+  // ---------- the spider and its web ----------
+  function web(k, glint) {
+    if (k <= 0) return;
+    const [cx, cy] = CORNER, R = 150, spokes = 7;
+    ctx.save(); ctx.lineCap = 'round';
+    ctx.strokeStyle = `rgba(255,244,220,${0.55 + 0.35 * glint})`; ctx.lineWidth = 1.6;
+    const sk = clamp(k * 2);
+    for (let i = 0; i < spokes; i++) { const a = (i / (spokes - 1)) * Math.PI / 2; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * R * sk, cy + Math.sin(a) * R * sk); ctx.stroke(); }
+    const rings = Math.floor(clamp((k - 0.5) * 2) * 9);
+    for (let j = 1; j <= rings; j++) { const r = 16 * j; ctx.beginPath(); for (let i = 0; i < spokes; i++) { const a = (i / (spokes - 1)) * Math.PI / 2; const px = cx + Math.cos(a) * r, py = cy + Math.sin(a) * r; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); } ctx.stroke(); }
+    ctx.restore();
+  }
+  function spider(x, y, s, t, walkK = 0) {
+    ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+    ctx.strokeStyle = '#1e120a'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+    for (let side = -1; side <= 1; side += 2) for (let i = 0; i < 4; i++) {
+      const a = -0.9 + i * 0.6, wob = Math.sin(t * 9 + i * 1.7 + side) * 0.18 * walkK;
+      const kx = side * (10 + Math.cos(a + wob) * 9), ky = Math.sin(a + wob) * 12 - 6, fx = side * (18 + Math.cos(a + wob) * 9), fy = Math.sin(a + wob) * 18 + 6;
+      ctx.beginPath(); ctx.moveTo(side * 3, 0); ctx.lineTo(kx, ky); ctx.lineTo(fx, fy); ctx.stroke();
+    }
+    shape('#2a1a12', '#1e120a', 1.5, () => ctx.ellipse(0, 10, 8, 10, 0, 0, Math.PI * 2));      // abdomen
+    shape('#3a2416', '#1e120a', 1.5, () => ctx.ellipse(0, -4, 5, 5, 0, 0, Math.PI * 2));       // head (tiny, 6.141)
+    shape('#d9a441', null, 0, () => ctx.ellipse(0, 9, 2.4, 4, 0, 0, Math.PI * 2));            // gold mark
+    ctx.restore();
+  }
+
+  // ---------- performance ----------
+  function arachneState(t) {
+    // weaving: shuttle runs across the fell; the hand follows within reach
+    let weave = 0, fell = 0, kind = 'plain';
+    if (t < 17) { weave = 0.35 + 0.02 * t; }
+    const shuttleX = lerp(LOOM_A.x0 + 20, LOOM_A.x1 - 20, 0.5 + 0.5 * Math.sin(t * 2.2));
+    let expr = { brow: 0.3, mouth: 'smile', eye: 1, look: 0.9 }, lean = 0.04, handF = null, tilt = 0.04;
+    if (t >= 11 && t < 14) expr = { brow: 0.6, mouth: 'flat', eye: 0.8, look: 1 };            // scorn for the old woman
+    else if (t >= 14 && t < 15.6) expr = { brow: 1, mouth: 'o', eye: 1, look: 1 };            // the goddess appears
+    else if (t >= 15.6 && t < 17) expr = { brow: 0.2, mouth: 'flat', eye: 1, look: 1 };        // she persists
+    else if (t >= 17 && t < 28) expr = { brow: 0.3, mouth: 'soft', eye: 1, look: 0.9 };
+    else if (t >= 28 && t < 31.6) expr = { brow: 1, mouth: 'o', eye: 1, look: 1 };
+    else if (t >= 31.6) expr = { brow: -1, mouth: 'flat', eye: 0.15, look: 0.5 };            // she cannot bear it
+    if ((t > 7.2 && t < 7.32) || (t > 20.4 && t < 20.52)) expr.eye = 0.08;
+    if (t >= 28 && t < 31.6) lean = -0.14 * ease(seg(t, 29.6, 30.1));
+    if (t >= 31.6) lean = 0.22 * ease(seg(t, 31.6, 32.4));
+    return { expr, lean, tilt, shuttleX };
+  }
+
+  // ---------- events (library names, gain_db) ----------
+  const EVENTS = [];
+  {
+    const E = (t, sfx, db) => EVENTS.push({ t: +t.toFixed(3), sfx, gain_db: db });
+    E(0.2, 'swell', -14); E(4.5, 'whoosh', -14);
+    for (let k = 0; k < 7; k++) E(5.0 + k * 1.43, 'tick', -20);                  // shuttle passes
+    E(8.2, 'paper', -16); E(11.0, 'whoosh', -16);
+    E(13.9, 'riser', -12); E(14.3, 'chime', -8); E(17.0, 'whoosh', -14);
+    for (let k = 0; k < 6; k++) E(18 + k * 1.2, 'tick', -20);
+    E(24.5, 'swell', -14); E(28.0, 'whoosh', -14); E(29.0, 'paper', -6); E(29.2, 'paper', -10);
+    E(30.4, 'thud', -10); E(31.6, 'sub-drop', -12); E(33.2, 'chime', -10); E(34.2, 'swell', -12);
+    E(35.5, 'whoosh', -16); E(39.5, 'swell', -14);
+  }
+  const SOURCE = 'Retelling after Ovid, Metamorphoses 6.1-145';
+  let BOXES = [];
+  function drawSource(a) {
+    if (a <= 0) return;
+    ctx.save(); ctx.globalAlpha = a;
+    ctx.font = `italic 400 ${PORTRAIT ? 30 : 28}px "DejaVu Serif", Georgia, serif`; ctx.textBaseline = 'top';
+    const w = ctx.measureText(SOURCE).width, x = PORTRAIT ? 80 : W - 120 - w, y = PORTRAIT ? 150 : 96;
+    ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(42,22,12,0.7)'; ctx.lineJoin = 'round'; ctx.strokeText(SOURCE, x, y);
+    ctx.fillStyle = 'rgba(255,244,220,0.92)'; ctx.fillText(SOURCE, x, y);
+    ctx.restore();
+    BOXES.push({ text: SOURCE, x, y, w, h: 34 });
+  }
+
+  // ---------- frame ----------
+  function renderAt(t) {
+    t = clamp(t, 0, DURATION - 1e-6);
+    BOXES = [];
+    const cam = camAt(t);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.fillStyle = '#120c08'; ctx.fillRect(0, 0, W, H);
+    ctx.setTransform(cam.z, 0, 0, cam.z, W / 2 - cam.cx * cam.z, H / 2 - cam.cy * cam.z);
+    drawLayer('sky', cam, 0.15); drawLayer('mountains', cam, 0.4); drawLayer('hill', cam, 0.75); drawLayer('ground', cam, 1.0);
+    ctx.globalAlpha = 0.35; ctx.fillStyle = '#fbe3a6';
+    for (let i = 0; i < 4; i++) { const cx = 500 + i * 520 + t * 12, cy = 760 + (i % 2) * 120; ctx.beginPath(); ctx.ellipse(cx, cy, 220, 22, 0, 0, Math.PI * 2); ctx.fill(); }
+    ctx.globalAlpha = 1;
+
+    const hook = t < 4.5, end = t >= 35.5;
+    const st = arachneState(t);
+    // contact shadows
+    ctx.fillStyle = 'rgba(60,30,15,0.35)'; ctx.beginPath(); ctx.ellipse(870, GROUND - 20, 150, 16, 0, 0, Math.PI * 2);
+    if (t >= 4.5 && t < 33.6) ctx.ellipse(ARX, GROUND, 90, 14, 0, 0, Math.PI * 2);
+    if (t >= 17 && t < 24.5) ctx.ellipse(1290, GROUND - 20, 150, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Arachne's loom and cloth
+    loomFrame(LOOM_A);
+    if (hook || end) {
+      // after the change: the loom stands empty, the warp hangs, the spider owns the corner
+      warp(LOOM_A, LOOM_A.top);
+    } else if (t < 17) {
+      const fell = cloth(LOOM_A, 0.32 + 0.02 * (t - 4.5), 'plain', t);
+      // the shuttle on the fell line
+      shape('#c9a06a', P.line, 3, () => ctx.ellipse(st.shuttleX, fell + 2, 26, 6, 0, 0, Math.PI * 2));
+    } else if (t < 28.8) {
+      const k = t < 24.5 ? seg(t, 17.4, 24.2) : 1;
+      const fell = cloth(LOOM_A, k, 'europa', t);
+      if (k < 1) shape('#c9a06a', P.line, 3, () => ctx.ellipse(st.shuttleX, fell + 2, 26, 6, 0, 0, Math.PI * 2));
+    } else {
+      tornCloth(LOOM_A, seg(t, 28.8, 30.4));
+    }
+    // web and spider: full in the hook; grows in the echo; the spider descends on a thread at the change
+    const glint = 0.5 + 0.5 * Math.sin(t * 2.4);
+    if (hook) { web(1, glint); spider(CORNER[0] + 70, CORNER[1] + 68, 1.5, t, 0.3); }
+    if (end) {
+      const wk = seg(t, 35.8, 39.0);
+      web(Math.max(0.02, wk), glint);
+      // climbs from the thread end onto the web, then circles as rings appear
+      const climb = ease(seg(t, 35.5, 36.6));
+      const sx = lerp(CORNER[0] + 90, CORNER[0] + 70, climb), sy = lerp(CORNER[1] + 220, CORNER[1] + 68, climb);
+      if (climb < 1) { ctx.strokeStyle = 'rgba(255,244,220,0.8)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(CORNER[0] + 90, LOOM_A.top + 2); ctx.lineTo(sx, sy); ctx.stroke(); }
+      const ang = seg(t, 36.6, 39.0) * Math.PI * 3, rr = 36 * (1 - seg(t, 36.6, 39.0)) * (t > 36.6 ? 1 : 0);
+      spider(sx + Math.cos(ang) * rr * 0.6, sy + Math.sin(ang) * rr * 0.6, 1.5, t, t < 39 ? 1 : 0.2);
+    }
+
+    // Minerva's loom in the contest
+    if (t >= 17 && t < 24.5) {
+      loomFrame(LOOM_M);
+      const k = seg(t, 17.6, 24.0);
+      const fell = cloth(LOOM_M, k, 'olive', t);
+      if (k < 1) shape('#c9a06a', P.line, 3, () => ctx.ellipse(lerp(LOOM_M.x0 + 20, LOOM_M.x1 - 20, 0.5 + 0.5 * Math.sin(t * 2.6 + 1)), fell + 2, 26, 6, 0, 0, Math.PI * 2));
+    }
+
+    // Arachne
+    if (t >= 4.5 && t < 35.5) {
+      const shrink = seg(t, 33.4, 34.6);
+      const fellY = t < 17 ? LOOM_A.top + (LOOM_A.bot - 76 - LOOM_A.top) * (0.32 + 0.02 * (t - 4.5)) : LOOM_A.top + (LOOM_A.bot - 76 - LOOM_A.top) * (t < 24.5 ? seg(t, 17.4, 24.2) : 1);
+      let handF;
+      if (t < 11 || (t >= 17 && t < 24.2)) handF = [Math.min(st.shuttleX, ARX + 150), clamp(fellY, GROUND - 300, GROUND - 170)];
+      else if (t >= 31.6) handF = [ARX + 30, GROUND - 120];                       // hands fall
+      ctx.save();
+      if (shrink > 0) { const s = 1 - ease(shrink) * 0.97; ctx.translate(ARX, GROUND - 200); ctx.scale(s, s); ctx.translate(-ARX, -(GROUND - 200)); ctx.globalAlpha = 1 - seg(t, 34.2, 34.6); }
+      withPal(ARACHNE, () => {
+        const r = heroine({ x: ARX, y: GROUND, lean: st.lean, tilt: st.tilt, sway: Math.sin(t * 1.7) * 6, handF, expr: st.expr });
+        const flush = seg(t, 14.4, 14.9) * (1 - seg(t, 15.6, 16.4));                // a sudden blush that fades (6.46-49)
+        if (flush > 0) { ctx.globalAlpha *= 0.5 * flush; shape('#d0503a', null, 0, () => { ctx.ellipse(r.head[0] + 14, r.head[1] + 14, 12, 7, 0, 0, Math.PI * 2); ctx.ellipse(r.head[0] + 36, r.head[1] + 12, 8, 6, 0, 0, Math.PI * 2); }); ctx.globalAlpha = 1; }
+      });
+      ctx.restore();
+      // after the shrink: the spider hangs on a thread where she was ("live, but hang", 6.136)
+      if (t >= 34.2) {
+        const sy = GROUND - 200 + Math.sin((t - 34.2) * 2.2) * 6;
+        ctx.strokeStyle = 'rgba(255,244,220,0.85)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(ARX + 4, LOOM_A.top - 60); ctx.lineTo(ARX, sy - 10); ctx.stroke();
+        spider(ARX, sy, 1.4 * seg(t, 34.2, 34.7) + 0.01, t, 0.4);
+      }
+    }
+
+    // the old woman and Minerva
+    if (t >= 7.8 && t < 14.6) {
+      const walkK = seg(t, 7.8, 10.6), x = lerp(1380, OLD_X, ease(walkK));
+      oldWoman(x, { bob: walkK < 1 ? Math.abs(Math.sin(t * 5)) * 6 : 0, talk: t > 11.4 && t < 13.6 && Math.sin(t * 14) > 0 }, 1 - seg(t, 14.0, 14.6));
+    }
+    if (t >= 14.0 && t < 17) {
+      const a = seg(t, 14.0, 14.6);
+      minerva(OLD_X + 20, { lean: -0.02, expr: { brow: 0.3, mouth: 'flat', eye: 1, look: 0.6 }, handF: [OLD_X - 70, GROUND - 270] }, a);
+    }
+    if (t >= 17 && t < 24.5) {
+      const k = seg(t, 17.6, 24.0), fellY = LOOM_M.top + (LOOM_M.bot - 76 - LOOM_M.top) * k;
+      minerva(MIN_X, { expr: { brow: 0.1, mouth: 'flat', eye: 1, look: 0.8 }, handF: [Math.max(LOOM_M.x1 - 40, MIN_X - 150), clamp(fellY, GROUND - 300, GROUND - 170)] });
+    }
+    if (t >= 28 && t < 35.5) {
+      const raise = ease(seg(t, 29.8, 30.3)) * (1 - ease(seg(t, 31.0, 31.6)));
+      const pity = ease(seg(t, 32.4, 33.0));
+      const tear = ease(seg(t, 28.3, 28.8)) * (1 - ease(seg(t, 29.2, 29.7)));
+      const handF = pity > 0 ? [lerp(780, 760, pity), lerp(GROUND - 160, GROUND - 300, pity)]
+                  : t < 29.8 ? [lerp(1060, 985, tear), GROUND - 250 + 30 * tear]
+                  : t < 31.6 ? [lerp(1070, 1080, raise), lerp(GROUND - 200, GROUND - 350, raise)]
+                  : [lerp(1080, 800, ease(seg(t, 31.6, 32.4))), GROUND - 180];
+      const mxp = lerp(1130, 900, ease(seg(t, 31.6, 32.4)));
+      const m = minerva(mxp, { lean: -0.04 + 0.06 * pity, expr: t < 32.4 ? { brow: -0.4, mouth: 'flat', eye: 1, look: 0.4 } : { brow: 0.5, mouth: 'soft', eye: 0.8, look: 0.6 }, handF }, 1 - seg(t, 34.8, 35.4));
+      // the boxwood shuttle in the raised hand (6.132-133)
+      if (t >= 29.8 && t < 31.6) shape('#c9a06a', P.line, 3, () => ctx.ellipse(handF[0], handF[1] - 10, 26, 6, -0.6, 0, Math.PI * 2));
+      // the juice of Hecate's herb sprinkled over her (6.139-140)
+      if (t >= 33.0 && t < 34.8) {
+        for (let i = 0; i < 14; i++) { const r = mulberry32(700 + i), d = ((t - 33.0) * 1.6 + r()) % 1; const px = handF[0] - 60 + r() * 90, py = handF[1] + d * 180; shape(`rgba(140,210,120,${0.85 * (1 - d)})`, null, 0, () => ctx.ellipse(px, py, 4, 6, 0, 0, Math.PI * 2)); }
+      }
+    }
+    // a gold flash when the disguise drops
+    const flash = Math.max(0, 1 - Math.abs(t - 14.25) / 0.35);
+    if (flash > 0) { const g = ctx.createRadialGradient(OLD_X, GROUND - 200, 10, OLD_X, GROUND - 200, 420); g.addColorStop(0, `rgba(255,236,170,${0.9 * flash})`); g.addColorStop(1, 'rgba(255,236,170,0)'); ctx.fillStyle = g; ctx.fillRect(OLD_X - 420, GROUND - 620, 840, 840); }
+    const glow = seg(t, 34.0, 34.4) * (1 - seg(t, 34.6, 35.2));
+    if (glow > 0) { const g = ctx.createRadialGradient(ARX, GROUND - 200, 4, ARX, GROUND - 200, 200); g.addColorStop(0, `rgba(190,240,170,${0.8 * glow})`); g.addColorStop(1, 'rgba(190,240,170,0)'); ctx.fillStyle = g; ctx.fillRect(ARX - 200, GROUND - 400, 400, 400); }
+
+    // screen-space finish
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const sx = (SUN[0] - cam.cx) * cam.z + W / 2, sy = (SUN[1] - cam.cy) * cam.z + H / 2;
+    const lg = ctx.createRadialGradient(sx, sy, 0, sx, sy, Math.max(W, H) * 1.1);
+    lg.addColorStop(0, 'rgba(255,214,140,0.22)'); lg.addColorStop(1, 'rgba(255,214,140,0)');
+    ctx.globalCompositeOperation = 'screen'; ctx.fillStyle = lg; ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = 0.10; ctx.fillStyle = ctx.createPattern(grain, 'repeat'); ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    const v = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.4, W / 2, H / 2, Math.hypot(W, H) * 0.6);
+    v.addColorStop(0, 'rgba(30,14,6,0)'); v.addColorStop(1, 'rgba(30,14,6,0.55)'); ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+    for (const c of CUTS) { const k = 1 - Math.abs(t - c) / 0.07; if (k > 0) { ctx.fillStyle = `rgba(40,20,10,${0.5 * k})`; ctx.fillRect(0, 0, W, H); } }
+    // source tag: opening (after the hook) and ending
+    drawSource(Math.max(seg(t, 4.7, 5.2) * (1 - seg(t, 10.4, 10.9)), seg(t, 39.8, 40.4)));
+    const f = Math.max(1 - seg(t, 0, 0.4), seg(t, DURATION - 0.6, DURATION));
+    if (f > 0) { ctx.fillStyle = `rgba(18,12,8,${f})`; ctx.fillRect(0, 0, W, H); }
+  }
+  function texts(t) { renderAt(t); return BOXES.slice(); }
+  const ready = (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => true);
+  window.__scene = { duration: DURATION, fps: FPS, width: W, height: H, renderAt, ready, events: EVENTS, texts };
+  if (!CAPTURE) { let t0 = null; const loop = ts => { if (t0 === null) t0 = ts; renderAt(((ts - t0) / 1000) % DURATION); requestAnimationFrame(loop); }; ready.then(() => requestAnimationFrame(loop)); }
+  else ready.then(() => renderAt(0));
+})();
+</script>
+</body>
+</html>

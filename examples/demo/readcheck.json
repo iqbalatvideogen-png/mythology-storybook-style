@@ -1,0 +1,26 @@
+{
+  "scene": "skills/mythology-storybook-style/examples/demo/demo.html",
+  "passed": true,
+  "aspects": {
+    "16:9": {
+      "passed": true,
+      "duration": 43.0,
+      "samples": [
+        2.15,
+        6.45,
+        10.75,
+        15.05,
+        19.35,
+        23.65,
+        27.95,
+        32.25,
+        36.55,
+        40.85
+      ],
+      "text_boxes_checked": 3,
+      "min_pixel_std": 26.12,
+      "max_motion": 43.887,
+      "issues": []
+    }
+  }
+}
